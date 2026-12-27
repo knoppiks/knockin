@@ -1,0 +1,31 @@
+# How It Works
+
+Your reverse proxy asks knockin about each request to a protected service.
+
+1. The proxy sends the address of the client to knockin.
+2. If the address is admitted, the request passes.
+3. If not, a browser goes to the sign-in page. Any other client gets `403 Forbidden`.
+4. The member signs in with your OpenID Connect provider. If they are in the configured
+   group, knockin admits their address for a limited time.
+5. The browser returns to the original page.
+
+## Admitted Addresses
+
+| Family | Admitted range     | Reason                                                 |
+|--------|--------------------|--------------------------------------------------------|
+| IPv4   | The single address | The router of a household has one public IPv4 address  |
+| IPv6   | The `/64` prefix   | Each device has its own address in the prefix          |
+
+## Expiry and Renewal
+
+By default, use of a service renews the admission. An operator can turn renewal off. The
+admission then ends a fixed time after the sign-in. An operator can also set a maximum
+lifetime that renewal does not extend.
+
+If the public address of a household changes, a member signs in again. The old admission
+stays active until it expires or its owner revokes it.
+
+## Revocation
+
+Members can see and revoke their own admissions. They can sign in to do this without
+admitting their current address.
