@@ -1,0 +1,38 @@
+name: Release label
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: release-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # A ruleset can require this job, so do not change its name.
+  release-label:
+    name: release label
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      # Renovate opens a pull request first and adds its labels after that. Each label starts
+      # a run, so read the current labels: the ones in the event can be out of date.
+      - name: exactly one release/* label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels=$(gh api "repos/$GH_REPO/issues/$NUMBER/labels?per_page=100" \
+            --jq '[.[].name | select(startswith("release/"))] | join(" ")')
+          case "$labels" in
+            release/patch | release/minor | release/none) echo "$labels" ;;
+            *)
+              echo "::error::Set exactly one label: release/patch, release/minor or release/none. Found: ${labels:-none}"
+              exit 1
+              ;;
+          esac

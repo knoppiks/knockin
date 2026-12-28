@@ -1,5 +1,9 @@
 # How It Works
 
+**This page describes version 0.1.0, which is in development.** Versions `0.0.x` have no
+sign-in, no expiry and no revocation. They admit only the address ranges in
+[`KNOCKIN_STATIC`](configuration.md).
+
 Your reverse proxy asks knockin about each request to a protected service.
 
 1. The proxy sends the address of the client to knockin.

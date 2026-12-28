@@ -7,8 +7,8 @@ that connection, so TVs and apps that cannot sign in also get access.
 knockin is a forward-auth server: your reverse proxy asks it about each request.
 
 > [!IMPORTANT]
-> **There is no release yet.** The documentation describes the first version, which is in
-> development.
+> **knockin is not ready for use yet.** Versions `0.0.x` have no sign-in. They only let fixed
+> address ranges pass. The first usable version is 0.1.0.
 
 **knockin does not replace the login of your services.** It limits who can reach them. Read
 the [security notes](docs/security.md) before you use it.
@@ -16,6 +16,8 @@ the [security notes](docs/security.md) before you use it.
 ## Documentation
 
 - [How it works](docs/how-it-works.md)
+- [Configuration](docs/configuration.md)
+- [Traefik](docs/traefik.md)
 - [Security](docs/security.md)
 
 ## Roadmap

@@ -1,0 +1,11 @@
+# The weekly release also ships pull requests with the label release/none, if they change a
+# file that pins a dependency in the image.
+_extends:
+  from: release-drafter.yml
+  strategy:
+    categories: append
+categories:
+  - type: pre-include
+    when:
+      label: release/none
+      paths: [go.mod, go.sum, Dockerfile]

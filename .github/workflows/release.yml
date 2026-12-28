@@ -1,0 +1,204 @@
+name: Release
+
+# One workflow does the whole release, because a tag that a workflow pushes with GITHUB_TOKEN
+# starts no other workflow. The last job makes the release visible. If an earlier job fails,
+# the registry holds only a digest without a tag, and the next run uses the same version.
+on:
+  push:
+    branches: [main]
+  # Ships the dependency updates that merged with the label release/none.
+  schedule:
+    - cron: "23 4 * * 2"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: The part of the version to increase
+        type: choice
+        options: [patch, minor]
+        required: true
+
+permissions: {}
+
+# With queue: max, a merge does not cancel the waiting run of an earlier merge.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+env:
+  IMAGE: ghcr.io/knoppiks/knockin
+
+jobs:
+  plan:
+    name: plan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      minor: ${{ steps.plan.outputs.minor }}
+    steps:
+      # The commit of this run, because main can have newer commits. If there is no release
+      # yet, Release Drafter finds no pull requests: start the first release by hand.
+      - id: drafter
+        uses: release-drafter/release-drafter@219950ee989b0cc9e6515de35a006bb6686309b7 # v8.0.0
+        with:
+          dry-run: true
+          commitish: ${{ github.sha }}
+          config-name: ${{ github.event_name == 'schedule' && 'release-drafter-weekly.yml' || 'release-drafter.yml' }}
+          tag: ${{ inputs.bump && format('v$NEXT_{0}_VERSION', inputs.bump == 'minor' && 'MINOR' || 'PATCH') || '' }}
+      - id: plan
+        env:
+          BUMP: ${{ inputs.bump }}
+          LABELS: ${{ steps.drafter.outputs.labels }}
+          TAG: ${{ steps.drafter.outputs.tag_name }}
+        run: |
+          if [ -z "$BUMP" ] && [ "${LABELS:?}" = "[]" ]; then
+            echo "**No release:** no pull request since the last release needs one." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ $TAG =~ ^v([0-9]+\.[0-9]+)\.[0-9]+$ ]] || { echo "::error::$TAG is not a version"; exit 1; }
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "minor=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "**Release $TAG:** ${BUMP:+started by hand, }labels $LABELS." >> "$GITHUB_STEP_SUMMARY"
+
+  ci:
+    name: ci
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: build
+    needs: [plan, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: created
+        run: echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      # The SBOM of each platform is a part of the image index, so the signature covers it.
+      # The sign job adds a signed provenance in place of the unsigned one of BuildKit.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+          provenance: false
+          build-args: |
+            VERSION=${{ needs.plan.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.created.outputs.date }}
+
+  verify:
+    name: verify (${{ matrix.arch }})
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - run: docker pull "$IMAGE@$DIGEST"
+      - run: make smoke-test IMAGE="$IMAGE@$DIGEST"
+      - run: make image-scan IMAGE="$IMAGE@$DIGEST"
+
+  sign:
+    name: sign
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      id-token: write # The identity for the keyless signature.
+      attestations: write
+    env:
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - run: cosign sign --yes "$IMAGE@$DIGEST"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+          create-storage-record: false
+
+  publish:
+    name: publish
+    needs: [plan, build, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    env:
+      DIGEST: ${{ needs.build.outputs.digest }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      MINOR: ${{ needs.plan.outputs.minor }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # A version counts as released when its GitHub release exists. The release comes last, so
+      # a new run after a failure repeats all of these steps.
+      - name: tag the image and create the release
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already released" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" --tag "$IMAGE:$MINOR" "$IMAGE@$DIGEST"
+          tagged=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
+          [ "$tagged" = "$DIGEST" ] || { echo "::error::$IMAGE:$VERSION is $tagged, not $DIGEST"; exit 1; }
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes \
+            --notes "Image: \`$IMAGE:$VERSION@$DIGEST\`"

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "The table Merge in .agents/plan/README.md is the source of these rules.",
+    "Automatic merges stay off until the end-to-end tests of slice 4 are on main. The maintainer merges all updates until then.",
+    "Each pull request needs exactly one release/* label. Renovate replaces `labels` but joins `addLabels`, so never put a release/* label in `addLabels`."
+  ],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "semanticCommits": "disabled",
+  "automerge": false,
+  "labels": ["aspect/Dependencies", "release/none"],
+  "minimumReleaseAge": "3 days",
+  "postUpdateOptions": ["gomodTidy"],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "description": "A security fix ships when it merges, and it does not wait.",
+    "labels": ["aspect/Dependencies", "release/patch"],
+    "schedule": ["at any time"],
+    "minimumReleaseAge": null
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images with a tag and a digest in the Makefile and in the inputs of actions.",
+      "managerFilePatterns": ["/^Makefile$/", "/^\\.github/workflows/[^/]+\\.yml$/"],
+      "matchStrings": [
+        "[ =](?<depName>[a-z0-9./-]+):(?<currentValue>[a-zA-Z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The version of govulncheck in the Makefile.",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": ["(?<depName>golang\\.org/x/vuln)/cmd/govulncheck@(?<currentValue>v[0-9.]+)"],
+      "datasourceTemplate": "go"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Some registries give no release date. Without this rule, their updates wait forever.",
+      "matchDatasources": ["docker"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "Renovate ignores indirect Go modules by default.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "enabled": true
+    },
+    {
+      "description": "One pull request for Go. The toolchain in go.mod is the version that the workflows and the image build use, so a security fix can change go.mod alone.",
+      "matchDepNames": ["go", "golang"],
+      "groupName": "Go"
+    },
+    {
+      "description": "The go directive is the oldest Go version that can build knockin. It changes by hand.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["golang"],
+      "enabled": false
+    }
+  ]
+}

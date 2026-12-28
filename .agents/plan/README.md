@@ -23,6 +23,26 @@ The number of a slice is also the number of its
 | 10 | The CRD starts at `v1alpha1`.                                                                                  | The schema can still change.                                                                        |
 | 11 | The UI is English. All text is in one typed catalog, and dates use the locale.                                 | A second language then needs no change to the pages. An i18n library waits until that time.         |
 | 12 | Dependency updates merge and ship without a person.                                                            | knockin is a security component. A fix must not wait for a review.                                  |
+| 13 | Go, with server-rendered HTML and little JavaScript. The image has one static binary and no shell. | See [Stack](#stack). |
+
+## Stack
+
+The prototype is a SvelteKit application. A benchmark compared its `/check` with a bare Node
+server and a minimal Go server, each on two cores of a laptop:
+
+| `/check`                         | SvelteKit | Bare Node | Go     |
+|----------------------------------|-----------|-----------|--------|
+| p99 at 1,000 requests per second | 15.3 ms   | 1.3 ms    | 1.2 ms |
+| Memory after load                | 467 MB    | 110 MB    | 13 MB  |
+| Ready after                      | 966 ms    | 200 ms    | 49 ms  |
+
+Bare Node is fast enough. Go wins because the image needs no runtime, no npm packages and no
+operating system packages. Fewer parts need fewer security updates, and these ship without a
+person.
+
+The prototype is the specification of the behavior, and its tests are a source of test cases.
+Do not copy one defect: its metrics server kept the process alive after SIGTERM. knockin must
+stop all its servers on SIGTERM.
 
 ## Slices
 
@@ -114,8 +134,8 @@ only while its run is a required check.
 | Update                                      | Merge                                                       |
 |---------------------------------------------|-------------------------------------------------------------|
 | Fix for a known vulnerability               | Automatic when CI passes, with no waiting time              |
-| Patch, minor, digest of the base image      | Automatic when CI passes. npm versions must be 3 days old   |
-| Lock file refresh for indirect dependencies | Automatic when CI passes, daily                             |
+| Patch, minor, digest of the base image      | Automatic when CI passes. Module versions must be 3 days old |
+| Indirect Go modules                         | Like direct ones                                            |
 | Major                                       | The maintainer                                              |
 
 Until slice 4 is on `main`, the maintainer merges all updates.
@@ -124,21 +144,27 @@ Until slice 4 is on `main`, the maintainer merges all updates.
 
 - A label on each pull request sets the release: `release/patch`, `release/minor` or
   `release/none`. Renovate sets the label on its own pull requests.
+- Release Drafter calculates the version from the labels of all pull requests since the last
+  release. It only calculates: its job cannot write. If a release fails, the next one includes
+  its changes.
+- The maintainer starts the first release by hand, because Release Drafter needs an earlier
+  release to find pull requests.
 - A security fix ships when it merges. Other dependency updates ship once a week.
 - One workflow tests, builds, scans, signs, pushes to GHCR, tags and publishes. A tag that a
   workflow pushes with `GITHUB_TOKEN` does not start another workflow, so a split would stop
   without an error.
 - Images are for `amd64` and `arm64`, with provenance and an SBOM.
-- A nightly job scans the latest published image. It finds what Renovate does not see, such
-  as Alpine packages.
-- A failed security pull request, scan or release sends a notification.
+- A nightly job scans the latest published image. It finds what Renovate does not see.
+- GitHub sends an email about a failed scan or release to the person who started the run. If a
+  bot merged the pull request, no person gets it. Slice 4 must solve this before automatic
+  merges start, for example with a GitHub issue for each failure.
 
 ### Supply chain
 
 A hijacked package with a false advisory could ship itself. These rules limit the risk:
 
 - few runtime dependencies,
-- no npm install scripts,
+- npm only for the end-to-end tests, without install scripts,
 - actions and images pinned by digest,
 - permission to publish only in the release job, which never runs for a pull request.
 
