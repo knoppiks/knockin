@@ -6,10 +6,7 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: release-label-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
+# No concurrency group: a canceled run of a required job blocks the merge.
 jobs:
   # A ruleset can require this job, so do not change its name.
   release-label:

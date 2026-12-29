@@ -1,7 +1,7 @@
 # AGENTS.md
 
-Rules for work in this repository. The [plan](.agents/plan/README.md) holds the binding
-decisions. If a task conflicts with it, stop and ask.
+Rules for work in this repository. The [specs](specs/README.md) hold the binding decisions. If a
+task conflicts with them, stop and ask.
 
 ## Commands
 
@@ -23,7 +23,9 @@ The linters and scanners run in Docker. CI runs the same targets.
 - `internal/check`: the decision about a request.
 - `internal/ranges`, `internal/config`, `internal/server`: address ranges, settings, HTTP.
 - `.github/release-drafter*.yml`: the rules for whether to release, and which version.
-- `docs/`: public documentation. The plan has the rules for it.
+- `docs/`: documentation for operators.
+- `specs/`: decisions and design documents. Never put them in `docs/`.
+- `.agents/`: local plans. Git ignores them.
 
 ## Invariants
 
@@ -35,9 +37,53 @@ The linters and scanners run in Docker. CI runs the same targets.
   infrastructure. Use the documentation ranges, for example `192.0.2.0/24` and `2001:db8::/32`.
 - Pin actions by commit and images by digest. Renovate must be able to update each pin.
 - `go.mod` names the Go version for the workflows and for the image.
+- After SIGTERM, all servers of knockin must stop.
 - Only jobs of the release workflow have write permissions. They never run for a pull request.
 
 ## Pull Requests
 
-Each pull request needs exactly one label: `release/patch`, `release/minor` or `release/none`.
-A merge with `release/patch` or `release/minor` publishes a release.
+One issue is one branch and one pull request with one commit. A small change that does not affect
+operators needs no issue. Do not stack pull requests. The maintainer commits.
+
+Each pull request needs exactly one release label. Without it, the required check `release label`
+fails. Set the label when you create the pull request: `gh pr create --label release/none`.
+
+| Label           | Use                                                   | Merge                     |
+|-----------------|-------------------------------------------------------|---------------------------|
+| `release/none`  | Nothing changes for operators: tests, specs, pipeline | Publishes nothing         |
+| `release/patch` | A fix or a small change                               | Publishes a patch release |
+| `release/minor` | A new feature                                         | Publishes a minor release |
+
+If you suggest a pull request, also name its release label.
+
+## Labels
+
+The labels, with their colors and descriptions, are a copy of the labels in
+[fts-next](https://github.com/medizininformatik-initiative/fts-next/labels). They replace the
+GitHub defaults.
+
+- `kind/`: exactly one for each issue. `Bug`, `Enhancement`, `Epic`, `Feature`, `Question`,
+  `Refactoring`.
+- `aspect/`: one or more. `API`, `Configuration`, `Core`, `Dependencies`, `Documentation`,
+  `Observability`, `Performance`, `Pipeline`, `Repository`, `Security`, `Tests`.
+- `status/`: `Duplicate`, `Help wanted`, `Information Needed`, `Invalid`, `Wontfix`.
+- `hint/`: `Good first issue`.
+
+One scope is new: `release/patch`, `release/minor` and `release/none`, for pull requests only.
+Renovate also sets `aspect/Dependencies` on its pull requests.
+
+## Documentation
+
+The README stays short: purpose, warning, quick start, links. Everything else is in `docs/`.
+Each pull request updates the pages that it affects.
+
+A site on GitHub Pages can come later. There is no generator and no workflow for it now.
+These rules keep `docs/` ready for one:
+
+- Plain Markdown with one `#` title on each page. No HTML and no GitHub-only syntax such as
+  `> [!NOTE]`.
+- `docs/index.md` is the start page and links to all pages.
+- File names are lowercase with hyphens, because they become URLs.
+- Links between pages are relative and include `.md`. Links to files outside `docs/` are full
+  URLs. Images are in `docs/images/`.
+- Mark a feature that no release has yet, and name its version.

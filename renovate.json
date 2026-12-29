@@ -1,8 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "The table Merge in .agents/plan/README.md is the source of these rules.",
-    "Automatic merges stay off until the end-to-end tests of slice 4 are on main. The maintainer merges all updates until then.",
+    "The section Merge in specs/2026-12-27-updates-and-releases-design.md is the source of these rules.",
+    "Automatic merges stay off until the end-to-end tests of issue #4 are on main. The maintainer merges all updates until then.",
     "Each pull request needs exactly one release/* label. Renovate replaces `labels` but joins `addLabels`, so never put a release/* label in `addLabels`."
   ],
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
