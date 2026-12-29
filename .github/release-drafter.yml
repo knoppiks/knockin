@@ -1,0 +1,16 @@
+# Release Drafter only calculates the next version here. The release workflow publishes it.
+tag-template: v$RESOLVED_VERSION
+template: $CHANGES
+categories:
+  # Only these pull requests cause a release.
+  - type: pre-include
+    when:
+      labels: [release/minor, release/patch]
+  - type: version-resolver
+    semver-increment: minor
+    when:
+      label: release/minor
+  - type: version-resolver
+    semver-increment: patch
+    when:
+      label: release/patch
