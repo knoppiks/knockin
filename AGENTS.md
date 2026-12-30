@@ -21,6 +21,8 @@ The linters and scanners run in Docker. CI runs the same targets.
 
 - `cmd/knockin`: the server. It only connects the packages.
 - `internal/check`: the decision about a request.
+- `internal/admission`: the admissions in memory, their expiry and renewal.
+- `internal/sqlite`: the file that keeps the admissions.
 - `internal/ranges`, `internal/config`, `internal/server`: address ranges, settings, HTTP.
 - `.github/release-drafter*.yml`: the rules for whether to release, and which version.
 - `docs/`: documentation for operators.

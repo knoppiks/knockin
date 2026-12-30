@@ -78,3 +78,26 @@ func TestParseWithAddressesRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestOverlaps(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{"192.0.2.0/24", "192.0.2.1/32", true},
+		{"192.0.2.1/32", "198.51.100.0/24,192.0.2.0/24", true},
+		{"192.0.2.0/24", "198.51.100.0/24", false},
+		{"0.0.0.0/0", "::/0", false},
+		{"", "192.0.2.0/24", false},
+	}
+	for _, test := range tests {
+		a, errA := Parse(test.a)
+		b, errB := Parse(test.b)
+		if errA != nil || errB != nil {
+			t.Fatal(errA, errB)
+		}
+		if got := a.Overlaps(b); got != test.want {
+			t.Errorf("%q overlaps %q = %v, want %v", test.a, test.b, got, test.want)
+		}
+	}
+}

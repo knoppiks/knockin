@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -30,6 +31,21 @@ func (r Ranges) Contains(address netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// Overlaps tells whether an address is in both r and other.
+func (r Ranges) Overlaps(other Ranges) bool {
+	for _, prefix := range r {
+		if slices.ContainsFunc(other, prefix.Overlaps) {
+			return true
+		}
+	}
+	return false
+}
+
+// ContainsAll tells whether r contains all IPv4 or all IPv6 addresses.
+func (r Ranges) ContainsAll() bool {
+	return slices.ContainsFunc(r, func(prefix netip.Prefix) bool { return prefix.Bits() == 0 })
 }
 
 func parseList(list string, parse func(string) (netip.Prefix, error)) (Ranges, error) {

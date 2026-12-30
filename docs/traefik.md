@@ -32,6 +32,8 @@ services:
     environment:
       KNOCKIN_TRUSTED_PROXIES: 172.30.0.2
       KNOCKIN_STATIC: 192.0.2.0/24
+    volumes:
+      - knockin:/data
     networks:
       - proxy
 
@@ -53,6 +55,9 @@ networks:
       config:
         - subnet: 172.30.0.0/24
           ip_range: 172.30.0.128/25
+
+volumes:
+  knockin:
 ```
 
 The example uses HTTP to stay short. Use HTTPS for real services.

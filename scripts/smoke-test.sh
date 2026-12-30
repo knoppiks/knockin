@@ -6,7 +6,7 @@ set -euo pipefail
 image=${1:?usage: $0 IMAGE}
 
 container=""
-cleanup() { [ -z "$container" ] || docker rm --force "$container" >/dev/null; }
+cleanup() { [ -z "$container" ] || docker rm --force --volumes "$container" >/dev/null; }
 trap cleanup EXIT
 
 fail() {
@@ -18,7 +18,7 @@ fail() {
 # start TRUSTED_PROXIES: runs the image and sets $container and $url.
 start() {
 	cleanup
-	container=$(docker run --detach --read-only --cap-drop ALL --publish 127.0.0.1::3000 \
+	container=$(docker run --detach --read-only --cap-drop ALL --volume /data --publish 127.0.0.1::3000 \
 		--env KNOCKIN_TRUSTED_PROXIES="$1" --env KNOCKIN_STATIC=192.0.2.0/24 "$image")
 	url=http://$(docker port "$container" 3000/tcp)
 	curl --silent --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors "$url/healthz" ||
@@ -55,3 +55,9 @@ if output=$(docker run --rm --env KNOCKIN_TRUSTED_PROXIES=invalid "$image" 2>&1)
 fi
 [[ $output == *KNOCKIN_TRUSTED_PROXIES* ]] || fail "the message does not name the setting: $output"
 echo "ok: refuses an invalid setting"
+
+if output=$(docker run --rm --read-only --env KNOCKIN_TRUSTED_PROXIES=198.51.100.1 "$image" 2>&1); then
+	fail "started without a writable /data"
+fi
+[[ $output == *KNOCKIN_DB* ]] || fail "the message does not name the setting: $output"
+echo "ok: refuses to start without a writable /data"

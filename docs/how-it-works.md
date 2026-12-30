@@ -24,7 +24,8 @@ Your reverse proxy asks knockin about each request to a protected service.
 
 By default, use of a service renews the admission. An operator can turn renewal off. The
 admission then ends a fixed time after the sign-in. An operator can also set a maximum
-lifetime that renewal does not extend.
+lifetime that renewal does not extend. See
+[the settings](configuration.md#knockin_ttl-knockin_renew-and-knockin_max_ttl).
 
 If the public address of a household changes, a member signs in again. The old admission
 stays active until it expires or its owner revokes it.

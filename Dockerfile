@@ -9,7 +9,7 @@ COPY . .
 # this image has another version, the go command downloads the right one and verifies it.
 RUN GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod) \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /knockin ./cmd/knockin
+    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /knockin ./cmd/knockin && mkdir /data
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 ARG VERSION=dev
@@ -24,5 +24,7 @@ LABEL org.opencontainers.image.title="knockin" \
       org.opencontainers.image.created="$CREATED"
 COPY --from=build /knockin /knockin
 COPY LICENSE /licenses/LICENSE
+# A new volume takes over the owner of this directory.
+COPY --from=build --chown=65532:65532 /data /data
 EXPOSE 3000
 ENTRYPOINT ["/knockin"]
