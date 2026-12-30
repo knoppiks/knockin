@@ -38,10 +38,10 @@ func command(t *testing.T, environment ...string) *exec.Cmd {
 
 var listenAttribute = regexp.MustCompile(`listen=(\S+)`)
 
-func start(t *testing.T, db string) (cmd *exec.Cmd, url string) {
+func start(t *testing.T, db string, environment ...string) (cmd *exec.Cmd, url string) {
 	t.Helper()
-	cmd = command(t, "KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_STATIC=192.0.2.0/24", "KNOCKIN_LISTEN=127.0.0.1:0",
-		"KNOCKIN_DB="+db)
+	cmd = command(t, append(environment, "KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_STATIC=192.0.2.0/24", "KNOCKIN_LISTEN=127.0.0.1:0",
+		"KNOCKIN_DB="+db)...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +104,32 @@ func stop(t *testing.T, cmd *exec.Cmd, signal os.Signal) {
 	defer timeout.Stop()
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("knockin did not exit cleanly: %v", err)
+	}
+}
+
+func TestProcessServesTheSignIn(t *testing.T) {
+	// The provider does not exist. knockin must start and answer without it.
+	cmd, url := start(t, filepath.Join(t.TempDir(), "knockin.db"), "KNOCKIN_URL=https://knockin.example.org",
+		"KNOCKIN_DOMAIN=example.org", "KNOCKIN_OIDC_ISSUER=https://id.invalid", "KNOCKIN_OIDC_CLIENT_ID=knockin",
+		"KNOCKIN_OIDC_CLIENT_SECRET=secret", "KNOCKIN_OIDC_GROUP=household")
+	defer stop(t, cmd, syscall.SIGTERM)
+	if got := get(t, url+"/", "203.0.113.7"); got != http.StatusNotFound {
+		t.Errorf("/ on another host = %d, want 404", got)
+	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/check", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Forwarded-For", "203.0.113.7")
+	request.Header.Set("X-Forwarded-Method", "GET")
+	request.Header.Set("Accept", "text/html")
+	response, err := http.DefaultTransport.RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if got := response.Header.Get("Location"); response.StatusCode != http.StatusSeeOther || got != "https://knockin.example.org/" {
+		t.Errorf("/check = %d %q, want a redirect to the sign-in", response.StatusCode, got)
 	}
 }
 

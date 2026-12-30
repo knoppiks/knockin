@@ -2,13 +2,17 @@ package config
 
 import (
 	"log/slog"
+	"maps"
 	"net/netip"
+	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/knoppiks/knockin/internal/admission"
+	"github.com/knoppiks/knockin/internal/provider"
 )
 
 func environment(values map[string]string) func(string) string {
@@ -161,5 +165,88 @@ func TestWarnings(t *testing.T) {
 				t.Errorf("Warnings() = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// signInSettings returns valid settings with the given changes. An empty value unsets one.
+func signInSettings(changes map[string]string) func(string) string {
+	values := map[string]string{
+		"KNOCKIN_TRUSTED_PROXIES":    "198.51.100.1",
+		"KNOCKIN_URL":                "https://knockin.example.org/",
+		"KNOCKIN_DOMAIN":             "Example.org",
+		"KNOCKIN_OIDC_ISSUER":        "https://id.example.org/realms/home",
+		"KNOCKIN_OIDC_CLIENT_ID":     "knockin",
+		"KNOCKIN_OIDC_CLIENT_SECRET": "secret",
+		"KNOCKIN_OIDC_GROUP":         "household",
+	}
+	maps.Copy(values, changes)
+	return environment(values)
+}
+
+func TestLoadSignIn(t *testing.T) {
+	config, err := Load(signInSettings(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &SignIn{
+		URL:    &url.URL{Scheme: "https", Host: "knockin.example.org"},
+		Domain: "example.org",
+		Group:  "household",
+		Provider: provider.Config{
+			Issuer: "https://id.example.org/realms/home", ClientID: "knockin", ClientSecret: "secret",
+			RedirectURL: "https://knockin.example.org/callback",
+			Scopes:      []string{"openid", "profile", "groups"}, GroupsClaim: "groups",
+		},
+	}
+	if !reflect.DeepEqual(config.SignIn, want) {
+		t.Errorf("SignIn = %+v, want %+v", config.SignIn, want)
+	}
+	config, err = Load(signInSettings(map[string]string{
+		"KNOCKIN_OIDC_SCOPES": "openid  email", "KNOCKIN_OIDC_GROUPS_CLAIM": "roles",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.SignIn.Provider; !slices.Equal(got.Scopes, []string{"openid", "email"}) || got.GroupsClaim != "roles" {
+		t.Errorf("Provider = %+v, want the scopes openid and email, and the claim roles", got)
+	}
+}
+
+func TestLoadWithoutSignIn(t *testing.T) {
+	config, err := Load(environment(map[string]string{"KNOCKIN_TRUSTED_PROXIES": "198.51.100.1"}))
+	if err != nil || config.SignIn != nil {
+		t.Errorf("SignIn = %+v, %v, want nil", config.SignIn, err)
+	}
+}
+
+func TestLoadNamesInvalidSignInSettings(t *testing.T) {
+	tests := []struct{ name, value string }{
+		{"KNOCKIN_URL", ""},
+		{"KNOCKIN_URL", "http://knockin.example.org"},
+		{"KNOCKIN_URL", "https://knockin.example.org/path"},
+		{"KNOCKIN_URL", "https://knockin.example.org/?a=b"},
+		{"KNOCKIN_URL", "knockin.example.org"},
+		{"KNOCKIN_DOMAIN", ""},
+		{"KNOCKIN_DOMAIN", "https://example.org"},
+		{"KNOCKIN_DOMAIN", ".example.org"},
+		{"KNOCKIN_DOMAIN", "org"},
+		{"KNOCKIN_DOMAIN", "*.example.org"},
+		{"KNOCKIN_OIDC_ISSUER", ""},
+		{"KNOCKIN_OIDC_ISSUER", "http://id.example.org"},
+		{"KNOCKIN_OIDC_CLIENT_ID", ""},
+		{"KNOCKIN_OIDC_CLIENT_SECRET", ""},
+		{"KNOCKIN_OIDC_GROUP", ""},
+		{"KNOCKIN_OIDC_SCOPES", "profile"},
+	}
+	for _, test := range tests {
+		_, err := Load(signInSettings(map[string]string{test.name: test.value}))
+		if err == nil || !strings.Contains(err.Error(), test.name) {
+			t.Errorf("%s=%q: error = %v, want one that names the setting", test.name, test.value, err)
+		}
+	}
+	if _, err := Load(environment(map[string]string{
+		"KNOCKIN_TRUSTED_PROXIES": "198.51.100.1", "KNOCKIN_OIDC_GROUPS_CLAIM": "roles",
+	})); err == nil || !strings.Contains(err.Error(), "KNOCKIN_OIDC_ISSUER") {
+		t.Errorf("only an optional setting: error = %v, want one that names the required ones", err)
 	}
 }

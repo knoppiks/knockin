@@ -2,8 +2,9 @@
 
 Traefik asks knockin about each request through its ForwardAuth middleware.
 
-There is no sign-in yet. This setup gives access only to the addresses in `KNOCKIN_STATIC`.
-All other clients get `403 Forbidden`.
+**The sign-in on this page needs version 0.1.0, which is in development.** The first example works
+with all versions. It gives access only to the addresses in `KNOCKIN_STATIC`, and all other clients
+get `403 Forbidden`.
 
 ## Example
 
@@ -62,6 +63,48 @@ volumes:
 
 The example uses HTTP to stay short. Use HTTPS for real services.
 
+## Add the Sign-In
+
+Set up your provider first: see [Sign-in](sign-in.md). The sign-in needs HTTPS, for knockin and for
+the protected services. Save this file as `compose.override.yaml` next to the first example, and
+replace the host names. Docker Compose combines the two files. Traefik then gets certificates from
+Let's Encrypt.
+
+```yaml
+services:
+  traefik:
+    # This list replaces the one in the first file.
+    command:
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls.certresolver=letsencrypt
+      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=proxy
+    ports:
+      - "443:443"
+    volumes:
+      - acme:/acme
+
+  knockin:
+    environment:
+      KNOCKIN_URL: https://knockin.example.org
+      KNOCKIN_DOMAIN: example.org
+      KNOCKIN_OIDC_ISSUER: https://id.example.org
+      KNOCKIN_OIDC_CLIENT_ID: knockin
+      KNOCKIN_OIDC_CLIENT_SECRET: ${KNOCKIN_OIDC_CLIENT_SECRET}
+      KNOCKIN_OIDC_GROUP: household
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.knockin.rule: Host(`knockin.example.org`)
+      traefik.http.services.knockin.loadbalancer.server.port: "3000"
+
+volumes:
+  acme:
+```
+
+The router of knockin must not use the middleware `knockin`.
+
 ## Settings That Matter
 
 - `KNOCKIN_TRUSTED_PROXIES` is the address of Traefik in the network that it shares with
@@ -70,7 +113,7 @@ The example uses HTTP to stay short. Use HTTPS for real services.
   Traefik has no fixed address: see [Kubernetes](configuration.md#kubernetes).
 - `trustForwardHeader: "false"` makes Traefik replace the `X-Forwarded-For` header from the
   client with the address that Traefik sees.
-- Do not publish the port of knockin. Only Traefik needs to reach it.
+- Do not publish the port of knockin. Browsers reach the sign-in through Traefik.
 
 ## Traefik Must See the Real Address
 

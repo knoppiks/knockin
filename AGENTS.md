@@ -23,6 +23,9 @@ The linters and scanners run in Docker. CI runs the same targets.
 - `internal/check`: the decision about a request.
 - `internal/admission`: the admissions in memory, their expiry and renewal.
 - `internal/sqlite`: the file that keeps the admissions.
+- `internal/signin`: the pages, and the rules for addresses and for the return to a service.
+- `internal/provider`: the client of the OpenID Connect provider.
+- `internal/client`: the client address that the proxy reports.
 - `internal/ranges`, `internal/config`, `internal/server`: address ranges, settings, HTTP.
 - `.github/release-drafter*.yml`: the rules for whether to release, and which version.
 - `docs/`: documentation for operators.

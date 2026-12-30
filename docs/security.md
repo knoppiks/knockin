@@ -21,8 +21,8 @@ An admission is not for a person or a device. All devices behind the address get
 If something in front of knockin hides the address of the client, all clients look the same.
 One admission can then let everyone in.
 
-- From version 0.1.0, knockin refuses to admit private addresses by default. Such an
-  address usually means that the network setup hides the client.
+- From version 0.1.0, knockin refuses to admit private addresses. Such an address usually
+  means that the network setup hides the client.
 - knockin cannot detect the public address of a CDN or a tunnel. Do not use knockin behind
   one unless your proxy restores the address of the client.
 - knockin reads the client address only from the proxies that you configure. Any other

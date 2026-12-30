@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/knoppiks/knockin/internal/client"
 	"github.com/knoppiks/knockin/internal/ranges"
 )
 
@@ -18,47 +19,54 @@ type Admissions interface {
 	Use(address netip.Addr) bool
 }
 
-// Handler answers 200 if the client address is in a static range or admitted, and 403 in all
-// other cases.
+// Handler answers 200 if the client address is in a static range or admitted. If not, it sends
+// a page load in a browser to the sign-in, and answers 403 in all other cases.
 type Handler struct {
 	trustedProxies ranges.Ranges
 	static         ranges.Ranges
 	admissions     Admissions
+	signInURL      string
 	logger         *slog.Logger
 	untrustedLog   *throttle
 }
 
-// NewHandler returns a Handler that reads the client address only from trustedProxies.
-func NewHandler(trustedProxies, static ranges.Ranges, admissions Admissions, logger *slog.Logger) *Handler {
+// NewHandler returns a Handler that reads the client address only from trustedProxies. An empty
+// signInURL turns off the redirect to the sign-in.
+func NewHandler(trustedProxies, static ranges.Ranges, admissions Admissions, signInURL string, logger *slog.Logger) *Handler {
 	return &Handler{
 		trustedProxies: trustedProxies,
 		static:         static,
 		admissions:     admissions,
+		signInURL:      signInURL,
 		logger:         logger,
 		untrustedLog:   newThrottle(untrustedPeerLogInterval, time.Now),
 	}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	peer, ok := client.Peer(r.RemoteAddr)
+	if !ok || !h.trustedProxies.Contains(peer) {
+		h.logUntrustedPeer(r)
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if h.admits(r) {
 		w.WriteHeader(http.StatusOK)
+		return
+	}
+	h.logRefusal(r)
+	if h.signInURL != "" && isPageLoad(r.Header) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Location", signInLocation(h.signInURL, r.Header))
+		w.WriteHeader(http.StatusSeeOther)
 		return
 	}
 	w.WriteHeader(http.StatusForbidden)
 }
 
 func (h *Handler) admits(r *http.Request) bool {
-	peer, ok := peerAddress(r.RemoteAddr)
-	if !ok || !h.trustedProxies.Contains(peer) {
-		h.logUntrustedPeer(r)
-		return false
-	}
-	client, ok := clientAddress(r.Header)
-	if !ok || !h.static.Contains(client) && !h.admissions.Use(client) {
-		h.logRefusal(r)
-		return false
-	}
-	return true
+	address, ok := client.Forwarded(r.Header)
+	return ok && (h.static.Contains(address) || h.admissions.Use(address))
 }
 
 // logRefusal checks the level first, because the arguments of the log call allocate.

@@ -15,11 +15,13 @@ fail() {
 	exit 1
 }
 
-# start TRUSTED_PROXIES: runs the image and sets $container and $url.
+# start TRUSTED_PROXIES [DOCKER_ARGS...]: runs the image and sets $container and $url.
 start() {
+	local proxies=$1
+	shift
 	cleanup
 	container=$(docker run --detach --read-only --cap-drop ALL --volume /data --publish 127.0.0.1::3000 \
-		--env KNOCKIN_TRUSTED_PROXIES="$1" --env KNOCKIN_STATIC=192.0.2.0/24 "$image")
+		--env KNOCKIN_TRUSTED_PROXIES="$proxies" --env KNOCKIN_STATIC=192.0.2.0/24 "$@" "$image")
 	url=http://$(docker port "$container" 3000/tcp)
 	curl --silent --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors "$url/healthz" ||
 		fail "no answer from $url"
@@ -46,6 +48,16 @@ docker stop --time 10 "$container" >/dev/null
 code=$(docker inspect --format '{{.State.ExitCode}}' "$container")
 [ "$code" = 0 ] || fail "exit code $code after SIGTERM, want 0"
 echo "ok: stops on SIGTERM"
+
+# The provider does not exist: knockin must answer without it.
+start 0.0.0.0/0,::/0 --env KNOCKIN_URL=https://knockin.example.org --env KNOCKIN_DOMAIN=example.org \
+	--env KNOCKIN_OIDC_ISSUER=https://id.invalid --env KNOCKIN_OIDC_CLIENT_ID=knockin \
+	--env KNOCKIN_OIDC_CLIENT_SECRET=secret --env KNOCKIN_OIDC_GROUP=household
+expect 200 / --header 'X-Forwarded-For: 203.0.113.7' --header 'Host: knockin.example.org'
+expect 404 / --header 'X-Forwarded-For: 203.0.113.7'
+expect 303 /check --header 'X-Forwarded-For: 203.0.113.7' --header 'X-Forwarded-Method: GET' \
+	--header 'Accept: text/html'
+expect 403 /check --header 'X-Forwarded-For: 203.0.113.7' --header 'X-Forwarded-Method: GET'
 
 start 198.51.100.1
 expect 403 /check --header 'X-Forwarded-For: 192.0.2.5'

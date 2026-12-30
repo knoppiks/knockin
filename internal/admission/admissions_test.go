@@ -408,3 +408,24 @@ func TestUseDoesNotAllocate(t *testing.T) {
 		t.Error("the use did not renew the admission")
 	}
 }
+
+func TestUntil(t *testing.T) {
+	c := &clock{start}
+	a := open(t, newMemoryStore(), Policy{TTL: 10 * time.Hour, Renew: true, MaxTTL: 12 * time.Hour}, c.now)
+	expect := func(want time.Time, active bool) {
+		t.Helper()
+		if got, ok := a.Until(atHome); ok != active || ok && !got.Equal(want) {
+			t.Errorf("Until() = %v, %v, want %v, %v", got, ok, want, active)
+		}
+	}
+	expect(time.Time{}, false)
+	admit(t, a, "ada")
+	c.advance(5 * time.Hour)
+	expect(start.Add(10*time.Hour), true)
+	expectUse(t, a, atHome, true)
+	expect(start.Add(12*time.Hour), true)
+	admit(t, a, "bob")
+	expect(c.time.Add(10*time.Hour), true)
+	c.advance(10 * time.Hour)
+	expect(time.Time{}, false)
+}

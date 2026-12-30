@@ -1,11 +1,11 @@
-package check
+package client
 
 import (
 	"net/http"
 	"testing"
 )
 
-func TestClientAddress(t *testing.T) {
+func TestForwarded(t *testing.T) {
 	tests := []struct {
 		name  string
 		lines []string
@@ -35,9 +35,9 @@ func TestClientAddress(t *testing.T) {
 			for _, line := range test.lines {
 				header.Add("X-Forwarded-For", line)
 			}
-			got, ok := clientAddress(header)
+			got, ok := Forwarded(header)
 			if ok != (test.want != "") || ok && got.String() != test.want {
-				t.Errorf("clientAddress() = %v, %v, want %q", got, ok, test.want)
+				t.Errorf("Forwarded() = %v, %v, want %q", got, ok, test.want)
 			}
 		})
 	}

@@ -72,11 +72,17 @@ func (e *entry) current() Admission {
 	return admission
 }
 
-func (e *entry) active(now int64, policy Policy) bool {
-	if policy.MaxTTL > 0 && now >= e.created+policy.MaxTTL.Milliseconds() {
-		return false
+// end is the time at which access ends if nobody uses the entry.
+func (e *entry) end(policy Policy) int64 {
+	expires := e.expires.Load()
+	if policy.MaxTTL > 0 {
+		return min(expires, e.created+policy.MaxTTL.Milliseconds())
 	}
-	return now < e.expires.Load()
+	return expires
+}
+
+func (e *entry) active(now int64, policy Policy) bool {
+	return now < e.end(policy)
 }
 
 // renew moves the end of an active entry and tells whether it did.

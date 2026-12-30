@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="{{.Language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+<h1>{{.Title}}</h1>
+{{- with .Address}}
+<p class="address">{{$.AddressLabel}}<strong>{{.}}</strong></p>
+{{- end}}
+{{- range .Paragraphs}}
+<p>{{.}}</p>
+{{- end}}
+{{- with .Continue}}
+<p><a class="button" href="{{.}}">{{$.ContinueLabel}}</a></p>
+{{- end}}
+{{- with .Restart}}
+<p><a class="button" href="{{.}}">{{$.RestartLabel}}</a></p>
+{{- end}}
+{{- with .SignInLabel}}
+<form method="post" action="/sign-in">
+<input type="hidden" name="return" value="{{$.Return}}">
+<button class="button">{{.}}</button>
+</form>
+{{- end}}
+</main>
+</body>
+</html>

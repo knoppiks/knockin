@@ -3,9 +3,8 @@
 knockin reads its settings from environment variables. If a setting is invalid, knockin stops
 at startup and names the setting in its message.
 
-There is no sign-in yet. Until version 0.1.0, knockin admits only the addresses in
-`KNOCKIN_STATIC`. The settings for admissions have no effect on access before that version, but
-knockin already needs the file `KNOCKIN_DB`.
+**This page describes version 0.1.0, which is in development.** Versions `0.0.x` have no sign-in and
+admit only the addresses in `KNOCKIN_STATIC`.
 
 | Variable                  | Required | Default            | Value                                             |
 |---------------------------|----------|--------------------|---------------------------------------------------|
@@ -17,6 +16,20 @@ knockin already needs the file `KNOCKIN_DB`.
 | `KNOCKIN_MAX_TTL`         | No       | Empty              | The time after the sign-in at which access ends   |
 | `KNOCKIN_LISTEN`          | No       | `:3000`            | The address and the port on which knockin listens |
 | `KNOCKIN_LOG_LEVEL`       | No       | `info`             | `debug`, `info`, `warn` or `error`                |
+
+These variables turn on the [sign-in](sign-in.md). If you set none of them, knockin admits only the
+addresses in `KNOCKIN_STATIC`. If you set at least one, you must set all required ones.
+
+| Variable                     | Required | Default                 | Value                                        |
+|------------------------------|----------|-------------------------|----------------------------------------------|
+| `KNOCKIN_URL`                | Yes      |                         | The public URL of knockin, `https`, no path  |
+| `KNOCKIN_DOMAIN`             | Yes      |                         | The domain of your services                  |
+| `KNOCKIN_OIDC_ISSUER`        | Yes      |                         | The issuer URL of your provider, `https`     |
+| `KNOCKIN_OIDC_CLIENT_ID`     | Yes      |                         | The client ID                                |
+| `KNOCKIN_OIDC_CLIENT_SECRET` | Yes      |                         | The client secret                            |
+| `KNOCKIN_OIDC_GROUP`         | Yes      |                         | The group whose members can admit an address |
+| `KNOCKIN_OIDC_SCOPES`        | No       | `openid profile groups` | The scopes, separated by spaces              |
+| `KNOCKIN_OIDC_GROUPS_CLAIM`  | No       | `groups`                | The name of the claim with the groups        |
 
 ## KNOCKIN_TRUSTED_PROXIES
 
@@ -76,6 +89,12 @@ Write IPv4 ranges in their IPv4 form, not as `::ffff:192.0.2.0/120`. Ranges cann
 zone such as `%eth0`. knockin ignores the zone of an address when it compares the address with
 a range.
 
+## KNOCKIN_DOMAIN
+
+After the sign-in, knockin sends the browser back only to `https` URLs on this domain and its
+subdomains, for example `tv.example.org` for `example.org`. Use a domain that only you control. All
+hosts below it must be yours.
+
 ## KNOCKIN_DB
 
 knockin keeps the admissions in one SQLite file, so that they survive a restart. If knockin
@@ -112,7 +131,13 @@ level to find out why knockin refuses a client.
 
 ## Endpoints
 
-| Request        | Answer                                                                       |
-|----------------|------------------------------------------------------------------------------|
-| `GET /check`   | `200` if the address is in a static range or admitted, `403` in other cases  |
-| `GET /healthz` | `200` while knockin runs                                                     |
+`GET /` and the requests of the sign-in exist only on the host of `KNOCKIN_URL`. The proxy must ask
+`/check`, not `/`, about the requests to your services.
+
+| Request         | Answer                                                                                                                                         |
+|-----------------|------------------------------------------------------------------------------------------------------------------------------------------------|
+| `GET /check`    | `200` if the address is in a static range or admitted. If not, `303` to the sign-in for a page load in a browser, and `403` in all other cases |
+| `GET /healthz`  | `200` while knockin runs                                                                                                                       |
+| `GET /`         | The page with the address of the client and the sign-in button                                                                                 |
+| `POST /sign-in` | Starts the sign-in, only from the page of knockin                                                                                              |
+| `GET /callback` | The provider sends the browser here after the sign-in                                                                                          |

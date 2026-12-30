@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,7 +16,9 @@ import (
 	"github.com/knoppiks/knockin/internal/admission"
 	"github.com/knoppiks/knockin/internal/check"
 	"github.com/knoppiks/knockin/internal/config"
+	"github.com/knoppiks/knockin/internal/provider"
 	"github.com/knoppiks/knockin/internal/server"
+	"github.com/knoppiks/knockin/internal/signin"
 	"github.com/knoppiks/knockin/internal/sqlite"
 )
 
@@ -65,12 +68,28 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger, l
 	for _, warning := range settings.Warnings() {
 		logger.Warn(warning)
 	}
-	checker := check.NewHandler(settings.TrustedProxies, settings.Static, admissions, logger)
-	if err := serve(ctx, server.New(server.NewHandler(checker), logger), listener, admissions); err != nil {
+	handler := newHandler(settings, admissions, logger)
+	if err := serve(ctx, server.New(handler, logger), listener, admissions); err != nil {
 		return err
 	}
 	logger.Info("knockin stopped")
 	return nil
+}
+
+func newHandler(settings config.Config, admissions *admission.Admissions, logger *slog.Logger) http.Handler {
+	if settings.SignIn == nil {
+		logger.Info("the sign-in is off: only KNOCKIN_STATIC gives access")
+		return server.NewHandler(check.NewHandler(settings.TrustedProxies, settings.Static, admissions, "", logger), nil)
+	}
+	pages := signin.NewHandler(signin.Config{
+		URL:            settings.SignIn.URL,
+		Domain:         settings.SignIn.Domain,
+		Group:          settings.SignIn.Group,
+		TrustedProxies: settings.TrustedProxies,
+		Static:         settings.Static,
+	}, provider.New(settings.SignIn.Provider), admissions, logger)
+	checker := check.NewHandler(settings.TrustedProxies, settings.Static, admissions, settings.SignIn.URL.String(), logger)
+	return server.NewHandler(checker, pages)
 }
 
 // serve runs the server and the writer of the admissions. The last renewals are written after

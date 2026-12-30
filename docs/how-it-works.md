@@ -8,9 +8,10 @@ Your reverse proxy asks knockin about each request to a protected service.
 
 1. The proxy sends the address of the client to knockin.
 2. If the address is admitted, the request passes.
-3. If not, a browser goes to the sign-in page. Any other client gets `403 Forbidden`.
-4. The member signs in with your OpenID Connect provider. If they are in the configured
-   group, knockin admits their address for a limited time.
+3. If not, a browser goes to the page of knockin. Any other client gets `403 Forbidden`.
+4. The page shows the address. The member selects the button and signs in with your
+   [OpenID Connect provider](sign-in.md). If they are in the configured group, knockin admits
+   their address for a limited time.
 5. The browser returns to the original page.
 
 ## Admitted Addresses
