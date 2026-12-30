@@ -19,13 +19,17 @@ const (
 	stopTimeout = 8 * time.Second
 )
 
-// NewHandler routes the requests. check answers GET /check.
-func NewHandler(check http.Handler) http.Handler {
+// NewHandler routes the requests. check answers GET /check, and pages all paths that have no
+// other handler. If pages is nil, these paths do not exist.
+func NewHandler(check, pages http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /check", check)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	if pages != nil {
+		mux.Handle("/", pages)
+	}
 	return mux
 }
 

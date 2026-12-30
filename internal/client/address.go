@@ -1,4 +1,5 @@
-package check
+// Package client finds the address of the client that a reverse proxy reports.
+package client
 
 import (
 	"net/http"
@@ -6,9 +7,9 @@ import (
 	"strings"
 )
 
-// clientAddress returns the last X-Forwarded-For entry. The proxy appends the address that
+// Forwarded returns the last X-Forwarded-For entry. The proxy appends the address that
 // it sees, so only this entry is trustworthy. The client can write all earlier ones.
-func clientAddress(header http.Header) (netip.Addr, bool) {
+func Forwarded(header http.Header) (netip.Addr, bool) {
 	lines := header["X-Forwarded-For"]
 	if len(lines) == 0 {
 		return netip.Addr{}, false
@@ -31,7 +32,8 @@ func parseAddress(value string) (netip.Addr, bool) {
 	return normalize(address), true
 }
 
-func peerAddress(remoteAddr string) (netip.Addr, bool) {
+// Peer returns the address in http.Request.RemoteAddr.
+func Peer(remoteAddr string) (netip.Addr, bool) {
 	peer, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
 		return netip.Addr{}, false

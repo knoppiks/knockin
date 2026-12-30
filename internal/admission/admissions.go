@@ -73,6 +73,19 @@ func (a *Admissions) Use(address netip.Addr) bool {
 	return found
 }
 
+// Until returns the time at which the access of address ends if nobody uses it. It renews
+// nothing.
+func (a *Admissions) Until(address netip.Addr) (time.Time, bool) {
+	now := a.now().UnixMilli()
+	var end int64
+	for _, e := range *a.entries.Load() {
+		if e.admission.Prefix.Contains(address) {
+			end = max(end, e.end(a.policy))
+		}
+	}
+	return time.UnixMilli(end), now < end
+}
+
 // Admit gives prefix access. It returns after the store has the admission.
 func (a *Admissions) Admit(ctx context.Context, prefix netip.Prefix, owner, name string) error {
 	if !prefix.IsValid() || prefix.Addr().Is4In6() {

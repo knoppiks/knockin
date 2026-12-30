@@ -28,6 +28,7 @@ type Config struct {
 	LogLevel       slog.Level
 	DB             string
 	Admissions     admission.Policy
+	SignIn         *SignIn // Nil: the sign-in is off.
 }
 
 // Load reads the settings through getenv. The error names each invalid setting.
@@ -39,7 +40,8 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	logLevel, levelErr := loadLogLevel(getenv)
 	policy, policyErr := loadPolicy(getenv)
-	if err := errors.Join(trustedErr, staticErr, levelErr, policyErr); err != nil {
+	signIn, signInErr := loadSignIn(getenv)
+	if err := errors.Join(trustedErr, staticErr, levelErr, policyErr, signInErr); err != nil {
 		return Config{}, err
 	}
 	return Config{
@@ -49,6 +51,7 @@ func Load(getenv func(string) string) (Config, error) {
 		LogLevel:       logLevel,
 		DB:             cmp.Or(getenv("KNOCKIN_DB"), defaultDB),
 		Admissions:     policy,
+		SignIn:         signIn,
 	}, nil
 }
 

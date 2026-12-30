@@ -15,7 +15,7 @@ func TestRoutes(t *testing.T) {
 	teapot := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
 	})
-	handler := NewHandler(teapot)
+	handler := NewHandler(teapot, nil)
 	tests := []struct {
 		method, path string
 		want         int
@@ -31,6 +31,22 @@ func TestRoutes(t *testing.T) {
 		handler.ServeHTTP(response, httptest.NewRequest(test.method, test.path, nil))
 		if response.Code != test.want {
 			t.Errorf("%s %s = %d, want %d", test.method, test.path, response.Code, test.want)
+		}
+	}
+}
+
+func TestPagesGetAllOtherPaths(t *testing.T) {
+	status := func(code int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })
+	}
+	handler := NewHandler(status(http.StatusTeapot), status(http.StatusAccepted))
+	for path, want := range map[string]int{
+		"/check": http.StatusTeapot, "/healthz": http.StatusOK, "/": http.StatusAccepted, "/callback": http.StatusAccepted,
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != want {
+			t.Errorf("GET %s = %d, want %d", path, response.Code, want)
 		}
 	}
 }
