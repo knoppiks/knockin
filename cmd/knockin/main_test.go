@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -18,7 +19,11 @@ import (
 	"github.com/knoppiks/knockin/internal/sqlite"
 )
 
-const runMain = "KNOCKIN_TEST_RUN_MAIN"
+const (
+	runMain = "KNOCKIN_TEST_RUN_MAIN"
+	// Docker kills a container after this time.
+	stopLimit = 10 * time.Second
+)
 
 // TestMain lets the test binary act as knockin, so that the tests can run a real process.
 func TestMain(m *testing.M) {
@@ -95,12 +100,29 @@ func TestProcessAnswersAndExitsOnSignal(t *testing.T) {
 	}
 }
 
+// The server waits about 5 seconds for a connection without a request. Browsers and HTTP clients
+// open such connections in advance.
+func TestProcessStopsWithASilentConnection(t *testing.T) {
+	t.Parallel()
+	cmd, url := start(t, filepath.Join(t.TempDir(), "knockin.db"))
+	connection, err := net.Dial("tcp", strings.TrimPrefix(url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = connection.Close() }()
+	// The server accepts connections in order, so it has the silent one after this answer.
+	if got := get(t, url+"/healthz", ""); got != http.StatusOK {
+		t.Errorf("/healthz = %d, want 200", got)
+	}
+	stop(t, cmd, syscall.SIGTERM)
+}
+
 func stop(t *testing.T, cmd *exec.Cmd, signal os.Signal) {
 	t.Helper()
 	if err := cmd.Process.Signal(signal); err != nil {
 		t.Fatal(err)
 	}
-	timeout := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
+	timeout := time.AfterFunc(stopLimit, func() { _ = cmd.Process.Kill() })
 	defer timeout.Stop()
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("knockin did not exit cleanly: %v", err)
