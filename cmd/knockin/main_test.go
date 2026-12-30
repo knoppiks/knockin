@@ -4,13 +4,18 @@ import (
 	"bufio"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/knoppiks/knockin/internal/admission"
+	"github.com/knoppiks/knockin/internal/sqlite"
 )
 
 const runMain = "KNOCKIN_TEST_RUN_MAIN"
@@ -33,9 +38,10 @@ func command(t *testing.T, environment ...string) *exec.Cmd {
 
 var listenAttribute = regexp.MustCompile(`listen=(\S+)`)
 
-func start(t *testing.T) (cmd *exec.Cmd, url string) {
+func start(t *testing.T, db string) (cmd *exec.Cmd, url string) {
 	t.Helper()
-	cmd = command(t, "KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_STATIC=192.0.2.0/24", "KNOCKIN_LISTEN=127.0.0.1:0")
+	cmd = command(t, "KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_STATIC=192.0.2.0/24", "KNOCKIN_LISTEN=127.0.0.1:0",
+		"KNOCKIN_DB="+db)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +79,7 @@ func get(t *testing.T, url, forwardedFor string) int {
 func TestProcessAnswersAndExitsOnSignal(t *testing.T) {
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(signal.String(), func(t *testing.T) {
-			cmd, url := start(t)
+			cmd, url := start(t, filepath.Join(t.TempDir(), "knockin.db"))
 			if got := get(t, url+"/healthz", ""); got != http.StatusOK {
 				t.Errorf("/healthz = %d, want 200", got)
 			}
@@ -84,15 +90,60 @@ func TestProcessAnswersAndExitsOnSignal(t *testing.T) {
 				t.Errorf("/check outside the ranges = %d, want 403", got)
 			}
 			// The client still holds an idle connection here.
-			if err := cmd.Process.Signal(signal); err != nil {
-				t.Fatal(err)
-			}
-			timeout := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
-			defer timeout.Stop()
-			if err := cmd.Wait(); err != nil {
-				t.Errorf("knockin did not exit cleanly: %v", err)
-			}
+			stop(t, cmd, signal)
 		})
+	}
+}
+
+func stop(t *testing.T, cmd *exec.Cmd, signal os.Signal) {
+	t.Helper()
+	if err := cmd.Process.Signal(signal); err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
+	defer timeout.Stop()
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("knockin did not exit cleanly: %v", err)
+	}
+}
+
+func openStore(t *testing.T, path string) *sqlite.Store {
+	t.Helper()
+	store, err := sqlite.Open(t.Context(), path, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func TestProcessKeepsAndRenewsAdmissions(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "knockin.db")
+	created := time.Now().Add(-24 * time.Hour)
+	expires := created.Add(48 * time.Hour)
+	store := openStore(t, db)
+	if err := store.Save(t.Context(), admission.Admission{
+		Prefix: netip.MustParsePrefix("203.0.113.7/32"), Owner: "ada", Name: "Ada", Created: created, Expires: expires,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd, url := start(t, db)
+	if got := get(t, url+"/check", "203.0.113.7"); got != http.StatusOK {
+		t.Errorf("/check of an admitted address = %d, want 200", got)
+	}
+	stop(t, cmd, syscall.SIGTERM)
+
+	store = openStore(t, db)
+	defer func() { _ = store.Close() }()
+	loaded, err := store.Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 1 || !loaded[0].Expires.After(expires) {
+		t.Errorf("the file has %+v, want one renewed admission", loaded)
 	}
 }
 
@@ -100,8 +151,11 @@ func TestProcessRefusesInvalidSettings(t *testing.T) {
 	tests := map[string][]string{
 		"KNOCKIN_TRUSTED_PROXIES": nil,
 		"KNOCKIN_STATIC":          {"KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_STATIC=nonsense"},
-		"KNOCKIN_LISTEN":          {"KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_LISTEN=nonsense"},
-		"KNOCKIN_LOG_LEVEL":       {"KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_LOG_LEVEL=nonsense"},
+		"KNOCKIN_LISTEN": {"KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_LISTEN=nonsense",
+			"KNOCKIN_DB=" + filepath.Join(t.TempDir(), "knockin.db")},
+		"KNOCKIN_DB":        {"KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_DB=" + filepath.Join(t.TempDir(), "missing", "knockin.db")},
+		"KNOCKIN_TTL":       {"KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_TTL=nonsense"},
+		"KNOCKIN_LOG_LEVEL": {"KNOCKIN_TRUSTED_PROXIES=127.0.0.1", "KNOCKIN_LOG_LEVEL=nonsense"},
 	}
 	for name, environment := range tests {
 		t.Run(name, func(t *testing.T) {

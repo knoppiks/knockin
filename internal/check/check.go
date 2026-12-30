@@ -4,6 +4,7 @@ package check
 import (
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/knoppiks/knockin/internal/ranges"
@@ -11,19 +12,28 @@ import (
 
 const untrustedPeerLogInterval = time.Minute
 
-// Handler answers 200 if the client address is in a static range, and 403 in all other cases.
+// Admissions knows the addresses that members admitted. Use tells whether address is one of
+// them, and records its use. Each request calls it, so it must be fast.
+type Admissions interface {
+	Use(address netip.Addr) bool
+}
+
+// Handler answers 200 if the client address is in a static range or admitted, and 403 in all
+// other cases.
 type Handler struct {
 	trustedProxies ranges.Ranges
 	static         ranges.Ranges
+	admissions     Admissions
 	logger         *slog.Logger
 	untrustedLog   *throttle
 }
 
 // NewHandler returns a Handler that reads the client address only from trustedProxies.
-func NewHandler(trustedProxies, static ranges.Ranges, logger *slog.Logger) *Handler {
+func NewHandler(trustedProxies, static ranges.Ranges, admissions Admissions, logger *slog.Logger) *Handler {
 	return &Handler{
 		trustedProxies: trustedProxies,
 		static:         static,
+		admissions:     admissions,
 		logger:         logger,
 		untrustedLog:   newThrottle(untrustedPeerLogInterval, time.Now),
 	}
@@ -44,7 +54,7 @@ func (h *Handler) admits(r *http.Request) bool {
 		return false
 	}
 	client, ok := clientAddress(r.Header)
-	if !ok || !h.static.Contains(client) {
+	if !ok || !h.static.Contains(client) && !h.admissions.Use(client) {
 		h.logRefusal(r)
 		return false
 	}
@@ -54,7 +64,7 @@ func (h *Handler) admits(r *http.Request) bool {
 // logRefusal checks the level first, because the arguments of the log call allocate.
 func (h *Handler) logRefusal(r *http.Request) {
 	if h.logger.Enabled(r.Context(), slog.LevelDebug) {
-		h.logger.DebugContext(r.Context(), "refused a client that is not in KNOCKIN_STATIC",
+		h.logger.DebugContext(r.Context(), "refused a client that is not admitted",
 			"forwarded_for", r.Header["X-Forwarded-For"])
 	}
 }
