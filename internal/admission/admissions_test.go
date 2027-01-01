@@ -101,7 +101,7 @@ func open(t *testing.T, store Store, policy Policy, now func() time.Time) *Admis
 
 func admit(t *testing.T, a *Admissions, owner string) Key {
 	t.Helper()
-	if err := a.Admit(t.Context(), home, owner, "name of "+owner); err != nil {
+	if _, _, err := a.Admit(t.Context(), home, owner, "name of "+owner); err != nil {
 		t.Fatal(err)
 	}
 	return Key{Prefix: home, Owner: owner}
@@ -198,7 +198,7 @@ func TestAdmit(t *testing.T) {
 	c := &clock{start}
 	a := open(t, newMemoryStore(), Policy{TTL: time.Hour}, c.now)
 	expectUse(t, a, atHome, false)
-	if err := a.Admit(t.Context(), netip.MustParsePrefix("2001:db8::5/64"), "ada", "Ada"); err != nil {
+	if _, _, err := a.Admit(t.Context(), netip.MustParsePrefix("2001:db8::5/64"), "ada", "Ada"); err != nil {
 		t.Fatal(err)
 	}
 	expectUse(t, a, netip.MustParseAddr("2001:db8::9"), true)
@@ -224,7 +224,7 @@ func TestAdmitRejects(t *testing.T) {
 		"range with no user": {home, ""},
 	}
 	for name, test := range tests {
-		if err := a.Admit(t.Context(), test.prefix, test.owner, ""); err == nil {
+		if _, _, err := a.Admit(t.Context(), test.prefix, test.owner, ""); err == nil {
 			t.Errorf("%s: Admit() returned no error", name)
 		}
 	}
@@ -234,7 +234,7 @@ func TestAdmitFailsClosed(t *testing.T) {
 	store := newMemoryStore()
 	a := open(t, store, Policy{TTL: time.Hour}, time.Now)
 	store.fail(errStore)
-	if err := a.Admit(t.Context(), home, "ada", ""); !errors.Is(err, errStore) {
+	if _, _, err := a.Admit(t.Context(), home, "ada", ""); !errors.Is(err, errStore) {
 		t.Errorf("Admit() = %v, want %v", err, errStore)
 	}
 	expectUse(t, a, atHome, false)
@@ -428,4 +428,50 @@ func TestUntil(t *testing.T) {
 	expect(c.time.Add(10*time.Hour), true)
 	c.advance(10 * time.Hour)
 	expect(time.Time{}, false)
+}
+
+func TestAdmitTellsWhetherItIsNew(t *testing.T) {
+	c := &clock{start}
+	a := open(t, newMemoryStore(), Policy{TTL: time.Hour}, c.now)
+	for i, step := range []struct {
+		after time.Duration
+		owner string
+		want  bool
+	}{
+		{0, "ada", true},
+		{time.Minute, "ada", false},
+		{0, "bob", true},
+		{2 * time.Hour, "ada", true},
+	} {
+		c.advance(step.after)
+		admission, isNew, err := a.Admit(t.Context(), home, step.owner, "")
+		if err != nil || isNew != step.want || !admission.Expires.Equal(c.time.Add(time.Hour)) {
+			t.Errorf("step %d: Admit() = %+v, %v, %v, want new: %v", i, admission, isNew, err, step.want)
+		}
+	}
+}
+
+func TestOwnedByIncludesTheMaximumTTL(t *testing.T) {
+	c := &clock{start}
+	a := open(t, newMemoryStore(), Policy{TTL: 10 * time.Hour, Renew: true, MaxTTL: 12 * time.Hour}, c.now)
+	admit(t, a, "ada")
+	c.advance(5 * time.Hour)
+	expectUse(t, a, atHome, true)
+	if owned := a.OwnedBy("ada"); len(owned) != 1 || !owned[0].Expires.Equal(start.Add(12*time.Hour)) {
+		t.Errorf("OwnedBy() = %+v, want the end at the maximum TTL", owned)
+	}
+}
+
+func TestRevokeDoesNotFindAnExpiredAdmission(t *testing.T) {
+	c := &clock{start}
+	store := newMemoryStore()
+	a := open(t, store, Policy{TTL: time.Hour}, c.now)
+	key := admit(t, a, "ada")
+	c.advance(time.Hour)
+	if found, err := a.Revoke(t.Context(), key); found || err != nil {
+		t.Errorf("Revoke() = %v, %v, want false, nil", found, err)
+	}
+	if _, ok := store.get(key); ok {
+		t.Error("the store still has the expired admission")
+	}
 }

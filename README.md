@@ -18,6 +18,7 @@ the [security notes](docs/security.md) before you use it.
 - [How it works](docs/how-it-works.md)
 - [Configuration](docs/configuration.md)
 - [Sign-in](docs/sign-in.md)
+- [Manage admissions](docs/manage-admissions.md)
 - [Traefik](docs/traefik.md)
 - [Security](docs/security.md)
 

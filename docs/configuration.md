@@ -14,6 +14,8 @@ admit only the addresses in `KNOCKIN_STATIC`.
 | `KNOCKIN_TTL`             | No       | `14d`              | How long an admission lasts without use           |
 | `KNOCKIN_RENEW`           | No       | `true`             | Whether use of a service renews an admission      |
 | `KNOCKIN_MAX_TTL`         | No       | Empty              | The time after the sign-in at which access ends   |
+| `KNOCKIN_NTFY_URL`        | No       | Empty              | The ntfy topic for notifications                  |
+| `KNOCKIN_NTFY_TOKEN`      | No       | Empty              | The access token for the ntfy topic               |
 | `KNOCKIN_LISTEN`          | No       | `:3000`            | The address and the port on which knockin listens |
 | `KNOCKIN_LOG_LEVEL`       | No       | `info`             | `debug`, `info`, `warn` or `error`                |
 
@@ -124,6 +126,21 @@ A duration is a number of days, such as `14d`, or hours, minutes and seconds, su
   service keeps its access, even after the member lost their account.** A new value also applies
   to existing admissions. A new `KNOCKIN_TTL` applies to them only from their next renewal.
 
+## KNOCKIN_NTFY_URL and KNOCKIN_NTFY_TOKEN
+
+The URL of a topic on an [ntfy](https://ntfy.sh/) server, for example
+`https://ntfy.example.org/knockin`. knockin then sends a message for each new admission, such as
+"Ada gave access to 203.0.113.7/32 for about 14 days." If the topic needs an access token, set
+`KNOCKIN_NTFY_TOKEN`.
+
+- **The message contains a name and an address.** Anyone who knows the name of a topic on a public
+  server can read it. Use your own server, or at least an access token.
+- If the same member admits the same address again while it still has access, knockin sends nothing.
+- Use `https`. knockin also accepts `http`, but then it sends the message and the token without
+  encryption.
+- knockin tries only once, and a failure does not stop the sign-in. The log has a warning about the
+  failure, and it has all admissions.
+
 ## KNOCKIN_LOG_LEVEL
 
 With `debug`, knockin also logs each refused client with its `X-Forwarded-For` header. Use this
@@ -134,10 +151,12 @@ level to find out why knockin refuses a client.
 `GET /` and the requests of the sign-in exist only on the host of `KNOCKIN_URL`. The proxy must ask
 `/check`, not `/`, about the requests to your services.
 
-| Request         | Answer                                                                                                                                         |
-|-----------------|------------------------------------------------------------------------------------------------------------------------------------------------|
-| `GET /check`    | `200` if the address is in a static range or admitted. If not, `303` to the sign-in for a page load in a browser, and `403` in all other cases |
-| `GET /healthz`  | `200` while knockin runs                                                                                                                       |
-| `GET /`         | The page with the address of the client and the sign-in button                                                                                 |
-| `POST /sign-in` | Starts the sign-in, only from the page of knockin                                                                                              |
-| `GET /callback` | The provider sends the browser here after the sign-in                                                                                          |
+| Request           | Answer                                                                                                                                         |
+|-------------------|------------------------------------------------------------------------------------------------------------------------------------------------|
+| `GET /check`      | `200` if the address is in a static range or admitted. If not, `303` to the sign-in for a page load in a browser, and `403` in all other cases |
+| `GET /healthz`    | `200` while knockin runs                                                                                                                       |
+| `GET /`           | The page with the address of the client and the sign-in button                                                                                 |
+| `GET /admissions` | The page on which members see their admissions                                                                                                 |
+| `POST /revoke`    | Revokes an admission, only from the page of knockin                                                                                            |
+| `POST /sign-in`   | Starts the sign-in, only from the page of knockin                                                                                              |
+| `GET /callback`   | The provider sends the browser here after the sign-in                                                                                          |

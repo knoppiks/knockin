@@ -8,6 +8,7 @@ contributors. The documentation for operators is in [`docs/`](../docs/index.md).
 - [Updates and releases](2026-12-27-updates-and-releases-design.md)
 - [Admissions](2026-12-30-admissions-design.md)
 - [Sign-in](2026-12-30-sign-in-design.md)
+- [Manage admissions](2026-12-31-manage-admissions-design.md)
 
 ## Design Documents
 

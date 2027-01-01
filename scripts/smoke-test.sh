@@ -55,6 +55,7 @@ start 0.0.0.0/0,::/0 --env KNOCKIN_URL=https://knockin.example.org --env KNOCKIN
 	--env KNOCKIN_OIDC_CLIENT_SECRET=secret --env KNOCKIN_OIDC_GROUP=household
 expect 200 / --header 'X-Forwarded-For: 203.0.113.7' --header 'Host: knockin.example.org'
 expect 404 / --header 'X-Forwarded-For: 203.0.113.7'
+expect 200 /admissions --header 'X-Forwarded-For: 203.0.113.7' --header 'Host: knockin.example.org'
 expect 303 /check --header 'X-Forwarded-For: 203.0.113.7' --header 'X-Forwarded-Method: GET' \
 	--header 'Accept: text/html'
 expect 403 /check --header 'X-Forwarded-For: 203.0.113.7' --header 'X-Forwarded-Method: GET'

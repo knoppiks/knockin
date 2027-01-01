@@ -250,3 +250,21 @@ func TestLoadNamesInvalidSignInSettings(t *testing.T) {
 		t.Errorf("only an optional setting: error = %v, want one that names the required ones", err)
 	}
 }
+
+func TestLoadNtfy(t *testing.T) {
+	const topic = "https://ntfy.example.org/knockin"
+	config, err := Load(signInSettings(nil))
+	if err != nil || config.Ntfy != nil {
+		t.Errorf("Ntfy = %+v, %v, want nil", config.Ntfy, err)
+	}
+	config, err = Load(signInSettings(map[string]string{"KNOCKIN_NTFY_URL": topic, "KNOCKIN_NTFY_TOKEN": "tk_1"}))
+	if err != nil || config.Ntfy == nil || config.Ntfy.URL != topic || config.Ntfy.Token != "tk_1" {
+		t.Errorf("Ntfy = %+v, %v", config.Ntfy, err)
+	}
+	for _, value := range []string{"", "my-topic", "ftp://push.example.org/a", "https://push.example.org/", "https://a:b@push.example.org/a", topic + "?a=b"} {
+		_, err := Load(signInSettings(map[string]string{"KNOCKIN_NTFY_URL": value, "KNOCKIN_NTFY_TOKEN": "tk_1"}))
+		if err == nil || !strings.Contains(err.Error(), "KNOCKIN_NTFY_") || value != "" && strings.Contains(err.Error(), value) {
+			t.Errorf("KNOCKIN_NTFY_URL=%q: error = %v, want one that names the setting but not the value", value, err)
+		}
+	}
+}

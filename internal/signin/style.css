@@ -42,3 +42,25 @@ h1 {
 	outline: 3px solid;
 	outline-offset: 2px;
 }
+
+ul {
+	list-style: none;
+	padding: 0;
+}
+
+li {
+	border-top: 1px solid #8888;
+	padding: 1rem 0;
+}
+
+li strong,
+li span {
+	display: block;
+	overflow-wrap: anywhere;
+}
+
+li button {
+	font: inherit;
+	margin-top: 0.5rem;
+	padding: 0.5rem 1rem;
+}

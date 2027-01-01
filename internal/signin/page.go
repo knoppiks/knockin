@@ -31,8 +31,12 @@ type page struct {
 	Continue      string
 	RestartLabel  string
 	Restart       string
+	Entries       []entry
+	RevokeLabel   string
 	SignInLabel   string
+	Purpose       purpose
 	Return        string
+	ManageLabel   string
 }
 
 func setHeaders(header http.Header) {

@@ -34,4 +34,4 @@ stays active until it expires or its owner revokes it.
 ## Revocation
 
 Members can see and revoke their own admissions. They can sign in to do this without
-admitting their current address.
+admitting their current address. See [Manage admissions](manage-admissions.md).

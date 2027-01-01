@@ -25,6 +25,21 @@ type catalog struct {
 	hiddenAddress  string
 	notPublic      string
 
+	manage          string
+	manageSignIn    string
+	signInToManage  string
+	signedInAs      func(name string) string
+	noAdmissions    string
+	currentAddress  string
+	since           func(time.Duration) string
+	lasts           func(time.Duration) string
+	revoke          string
+	revoked         func(prefix string) string
+	stillAccess     string
+	notFound        string
+	revokedNotSaved string
+	notification    func(name, prefix string, d time.Duration) string
+
 	expired     string
 	otherSite   string
 	denied      string
@@ -51,6 +66,23 @@ var english = catalog{
 	hiddenAddress:  "knockin sees the address of the proxy, not yours. Tell the operator to check the settings of the proxy.",
 	notPublic: "This address is not a public address of a home, so knockin cannot give it access. " +
 		"Tell the operator if you see this message in your home network.",
+
+	manage:          "See or revoke the access that you gave",
+	manageSignIn:    "Sign in to see and revoke the access that you gave. This does not give access to your current address.",
+	signInToManage:  "Sign in",
+	signedInAs:      func(name string) string { return "Signed in as " + name + "." },
+	noAdmissions:    "You have given access to no address.",
+	currentAddress:  "Your current address",
+	since:           func(d time.Duration) string { return "Signed in " + about(d) + " ago" },
+	lasts:           func(d time.Duration) string { return "Has access for " + about(d) },
+	revoke:          "Revoke",
+	revoked:         func(prefix string) string { return "You revoked the access of " + prefix + "." },
+	stillAccess:     "This address still has access, through another member or the settings of the operator.",
+	notFound:        "This access does not exist. It ended, or you revoked it before.",
+	revokedNotSaved: "The access ended, but knockin could not save this. It can come back after a restart. Tell the operator.",
+	notification: func(name, prefix string, d time.Duration) string {
+		return name + " gave access to " + prefix + " for " + about(d) + "."
+	},
 
 	expired:     "This sign-in is too old, or it started in a different browser or tab.",
 	otherSite:   "This request did not come from the page of knockin.",

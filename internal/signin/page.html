@@ -15,6 +15,22 @@
 {{- range .Paragraphs}}
 <p>{{.}}</p>
 {{- end}}
+{{- with .Entries}}
+<ul>
+{{- range .}}
+<li>
+<strong>{{.Range}}</strong>
+{{- range .Details}}
+<span>{{.}}</span>
+{{- end}}
+<form method="post" action="/revoke">
+<input type="hidden" name="range" value="{{.Range}}">
+<button aria-label="{{$.RevokeLabel}} {{.Range}}">{{$.RevokeLabel}}</button>
+</form>
+</li>
+{{- end}}
+</ul>
+{{- end}}
 {{- with .Continue}}
 <p><a class="button" href="{{.}}">{{$.ContinueLabel}}</a></p>
 {{- end}}
@@ -23,9 +39,13 @@
 {{- end}}
 {{- with .SignInLabel}}
 <form method="post" action="/sign-in">
+<input type="hidden" name="purpose" value="{{$.Purpose}}">
 <input type="hidden" name="return" value="{{$.Return}}">
 <button class="button">{{.}}</button>
 </form>
+{{- end}}
+{{- with .ManageLabel}}
+<p><a href="/admissions">{{.}}</a></p>
 {{- end}}
 </main>
 </body>
