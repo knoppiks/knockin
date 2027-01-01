@@ -9,10 +9,12 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/knoppiks/knockin/internal/admission"
 	"github.com/knoppiks/knockin/internal/provider"
 	"github.com/knoppiks/knockin/internal/provider/providertest"
 	"github.com/knoppiks/knockin/internal/ranges"
@@ -33,11 +35,33 @@ type fakeAdmissions struct {
 	err      error
 }
 
-func (f *fakeAdmissions) Admit(_ context.Context, prefix netip.Prefix, owner, name string) error {
-	if f.err == nil {
+func (f *fakeAdmissions) Admit(_ context.Context, prefix netip.Prefix, owner, name string) (admission.Admission, bool, error) {
+	if f.err != nil {
+		return admission.Admission{}, false, f.err
+	}
+	isNew := !slices.ContainsFunc(f.admitted, func(a admitted) bool { return a.prefix == prefix && a.owner == owner })
+	if isNew {
 		f.admitted = append(f.admitted, admitted{prefix, owner, name})
 	}
-	return f.err
+	return admission.Admission{Prefix: prefix, Owner: owner, Created: time.Now(), Expires: time.Now().Add(14 * day)}, isNew, nil
+}
+
+func (f *fakeAdmissions) Revoke(_ context.Context, key admission.Key) (bool, error) {
+	before := len(f.admitted)
+	f.admitted = slices.DeleteFunc(f.admitted, func(a admitted) bool { return a.prefix == key.Prefix && a.owner == key.Owner })
+	return len(f.admitted) < before, f.err
+}
+
+func (f *fakeAdmissions) OwnedBy(owner string) []admission.Admission {
+	var owned []admission.Admission
+	for _, a := range f.admitted {
+		if a.owner == owner {
+			owned = append(owned, admission.Admission{
+				Prefix: a.prefix, Owner: owner, Created: time.Now().Add(-3 * day), Expires: time.Now().Add(11 * day),
+			})
+		}
+	}
+	return owned
 }
 
 func (f *fakeAdmissions) Until(address netip.Addr) (time.Time, bool) {
@@ -49,7 +73,7 @@ func (f *fakeAdmissions) Until(address netip.Addr) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// browser sends requests through the trusted proxy and keeps the cookie of the sign-in.
+// browser sends requests through the trusted proxy and keeps the cookies.
 type browser struct {
 	t          *testing.T
 	handler    *Handler
@@ -59,7 +83,9 @@ type browser struct {
 	address    string
 	peer       string
 	host       string
-	cookie     *http.Cookie
+	cookie     *http.Cookie // Of the open sign-in.
+	session    *http.Cookie
+	messages   []string // The notifications.
 }
 
 func newBrowser(t *testing.T) *browser {
@@ -81,7 +107,7 @@ func newBrowser(t *testing.T) *browser {
 		Group:          "household",
 		TrustedProxies: parse("198.51.100.0/30"),
 		Static:         parse("192.0.2.0/24"),
-	}, provider.New(b.server.Config()), b.admissions, slog.New(slog.NewTextHandler(b.log, nil)))
+	}, provider.New(b.server.Config()), b.admissions, func(message string) { b.messages = append(b.messages, message) }, slog.New(slog.NewTextHandler(b.log, nil)))
 	return b
 }
 
@@ -92,14 +118,20 @@ func (b *browser) send(r *http.Request) *httptest.ResponseRecorder {
 		r.Host = b.host
 	}
 	r.Header.Set("X-Forwarded-For", "192.0.2.1, "+b.address)
-	if b.cookie != nil {
-		r.AddCookie(b.cookie)
+	for _, cookie := range []*http.Cookie{b.cookie, b.session} {
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
 	}
 	response := httptest.NewRecorder()
 	b.handler.ServeHTTP(response, r)
 	for _, cookie := range response.Result().Cookies() {
-		if b.cookie = cookie; cookie.MaxAge < 0 {
-			b.cookie = nil
+		kept := &b.cookie
+		if cookie.Name == sessionCookieName {
+			kept = &b.session
+		}
+		if *kept = cookie; cookie.MaxAge < 0 {
+			*kept = nil
 		}
 	}
 	return response
@@ -112,8 +144,12 @@ func (b *browser) get(target string) *httptest.ResponseRecorder {
 
 func (b *browser) start(returnURL, site string) *httptest.ResponseRecorder {
 	b.t.Helper()
-	form := url.Values{"return": {returnURL}}.Encode()
-	r := httptest.NewRequest(http.MethodPost, "/sign-in", strings.NewReader(form))
+	return b.post("/sign-in", url.Values{"return": {returnURL}, "purpose": {"admit"}}, site)
+}
+
+func (b *browser) post(path string, form url.Values, site string) *httptest.ResponseRecorder {
+	b.t.Helper()
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Sec-Fetch-Site", site)
 	return b.send(r)
@@ -231,7 +267,7 @@ func TestPagesAreNoPositiveForwardAuthAnswer(t *testing.T) {
 		{"public host, URI", "knockin.example.org", "X-Forwarded-Uri"},
 	}
 	for _, test := range tests {
-		for _, path := range []string{"/", "/style.css"} {
+		for _, path := range []string{"/", "/admissions", "/revoke", "/style.css"} {
 			b := newBrowser(t)
 			b.host = test.host
 			r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -282,7 +318,9 @@ func TestCallbackRefusesForgedRequests(t *testing.T) {
 	}{
 		{"no cookie", func(b *browser, _ url.Values) { b.cookie = nil }, 400},
 		{"malformed cookie", func(b *browser, _ url.Values) { b.cookie.Value = "x" }, 400},
-		{"incomplete cookie", func(b *browser, _ url.Values) { b.cookie.Value = open{}.encode() }, 400},
+		{"incomplete cookie", func(b *browser, _ url.Values) { b.cookie.Value = open{purpose: purposeAdmit}.encode() }, 400},
+		{"no purpose", func(b *browser, _ url.Values) { b.changePurpose("") }, 400},
+		{"unknown purpose", func(b *browser, _ url.Values) { b.changePurpose("other") }, 400},
 		{"wrong state", func(_ *browser, q url.Values) { q.Set("state", "other") }, 400},
 		{"no state", func(_ *browser, q url.Values) { q.Del("state") }, 400},
 		{"no code", func(_ *browser, q url.Values) { q.Del("code") }, 403},
@@ -367,6 +405,7 @@ func TestStartPage(t *testing.T) {
 			b.admissions.admitted = []admitted{{netip.MustParsePrefix(home + "/32"), "ada", "Ada"}}
 		}, service, []string{"about 14 days", again, `href="` + escaped + `"`}, []string{"Ada"}},
 		{"static", func(b *browser) { b.address = "192.0.2.5" }, service, []string{"always has access", "Continue"}, []string{"<form"}},
+		{"link to the admissions", func(b *browser) { b.address = "10.0.0.7" }, "", []string{`href="/admissions"`}, nil},
 		{"private", func(b *browser) { b.address = "10.0.0.7" }, "", []string{"10.0.0.7", "not a public address"}, []string{"<form"}},
 		{"proxy", func(b *browser) { b.address = "198.51.100.1" }, "", []string{"address of the proxy"}, []string{"<form"}},
 		{"untrusted peer", func(b *browser) { b.peer = "203.0.113.9:1" }, "", []string{"cannot see your address"}, []string{"<form", home}},
@@ -394,7 +433,7 @@ func TestStartPage(t *testing.T) {
 
 func TestHeaders(t *testing.T) {
 	b := newBrowser(t)
-	for _, path := range []string{"/", "/callback", "/style.css", "/missing"} {
+	for _, path := range []string{"/", "/callback", "/admissions", "/style.css", "/missing"} {
 		header := b.get(path).Header()
 		if !strings.Contains(header.Get("Content-Security-Policy"), "frame-ancestors 'none'") ||
 			header.Get("Referrer-Policy") != "same-origin" || header.Get("X-Content-Type-Options") != "nosniff" ||

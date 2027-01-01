@@ -86,55 +86,66 @@ func (a *Admissions) Until(address netip.Addr) (time.Time, bool) {
 	return time.UnixMilli(end), now < end
 }
 
-// Admit gives prefix access. It returns after the store has the admission.
-func (a *Admissions) Admit(ctx context.Context, prefix netip.Prefix, owner, name string) error {
+// Admit gives prefix access. It returns after the store has the admission. isNew tells whether
+// the owner had no active admission for prefix before.
+func (a *Admissions) Admit(ctx context.Context, prefix netip.Prefix, owner, name string) (admission Admission, isNew bool, err error) {
 	if !prefix.IsValid() || prefix.Addr().Is4In6() {
-		return fmt.Errorf("cannot admit the range %q", prefix)
+		return Admission{}, false, fmt.Errorf("cannot admit the range %q", prefix)
 	}
 	if owner == "" {
-		return errors.New("an admission needs an owner")
+		return Admission{}, false, errors.New("an admission needs an owner")
 	}
 	now := a.now()
-	admission := Admission{Prefix: prefix.Masked(), Owner: owner, Name: name, Created: now, Expires: now.Add(a.policy.TTL)}
+	admission = Admission{Prefix: prefix.Masked(), Owner: owner, Name: name, Created: now, Expires: now.Add(a.policy.TTL)}
 
 	a.writing.Lock()
 	defer a.writing.Unlock()
 	if err := a.store.Save(ctx, admission); err != nil {
-		return fmt.Errorf("save the admission: %w", err)
+		return Admission{}, false, fmt.Errorf("save the admission: %w", err)
 	}
+	isNew = true
 	a.update(func(entries []*entry) []*entry {
+		if previous := find(entries, admission.Key()); previous != nil {
+			isNew = !previous.active(now.UnixMilli(), a.policy)
+		}
 		return append(without(entries, admission.Key()), newEntry(admission))
 	})
-	return nil
+	return admission, isNew, nil
 }
 
-// Revoke ends an admission and tells whether it was there. After an error, the admission has
+// Revoke ends an admission and tells whether it was active. After an error, the admission has
 // ended, but it can come back if knockin restarts before a new attempt succeeds.
 func (a *Admissions) Revoke(ctx context.Context, key Key) (bool, error) {
-	found := false
+	now := a.now().UnixMilli()
+	present, active := false, false
 	a.update(func(entries []*entry) []*entry {
-		found = find(entries, key) != nil
+		if e := find(entries, key); e != nil {
+			present, active = true, e.active(now, a.policy)
+		}
 		return without(entries, key)
 	})
-	if !found {
+	if !present {
 		return false, nil
 	}
 	a.writing.Lock()
 	defer a.writing.Unlock()
 	if err := a.removeStored(ctx, key); err != nil {
 		a.wakeWriter()
-		return true, err
+		return active, err
 	}
-	return true, nil
+	return active, nil
 }
 
-// OwnedBy returns the active admissions of owner, the newest first.
+// OwnedBy returns the active admissions of owner, the newest first. Expires includes the
+// maximum TTL.
 func (a *Admissions) OwnedBy(owner string) []Admission {
 	now := a.now().UnixMilli()
 	var owned []Admission
 	for _, e := range *a.entries.Load() {
 		if e.admission.Owner == owner && e.active(now, a.policy) {
-			owned = append(owned, e.current())
+			admission := e.admission
+			admission.Expires = time.UnixMilli(e.end(a.policy))
+			owned = append(owned, admission)
 		}
 	}
 	slices.SortStableFunc(owned, func(x, y Admission) int { return y.Created.Compare(x.Created) })

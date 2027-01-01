@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/knoppiks/knockin/internal/admission"
 	"github.com/knoppiks/knockin/internal/client"
 	"github.com/knoppiks/knockin/internal/provider"
 	"github.com/knoppiks/knockin/internal/ranges"
@@ -22,11 +23,15 @@ const (
 	writeTimeout    = 10 * time.Second
 	longestForm     = 16 << 10
 	longestLogText  = 200
+	longestGroupLog = 1000
+	longestName     = 100
 )
 
 // Admissions gives addresses access.
 type Admissions interface {
-	Admit(ctx context.Context, prefix netip.Prefix, owner, name string) error
+	Admit(ctx context.Context, prefix netip.Prefix, owner, name string) (given admission.Admission, isNew bool, err error)
+	Revoke(ctx context.Context, key admission.Key) (found bool, err error)
+	OwnedBy(owner string) []admission.Admission
 	// Until returns the end of the access, but does not count as use.
 	Until(address netip.Addr) (time.Time, bool)
 }
@@ -52,21 +57,25 @@ type Handler struct {
 	returns    returnPolicy
 	provider   Provider
 	admissions Admissions
+	notify     func(message string)
+	sessions   sessions
 	logger     *slog.Logger
 	text       catalog
 	mux        *http.ServeMux
 	timeout    time.Duration // For all calls to the provider for one request.
 }
 
-// NewHandler returns a Handler for GET /, POST /sign-in, GET /callback and the style sheet. They
-// exist only on the host of config.URL.
-func NewHandler(config Config, identity Provider, admissions Admissions, logger *slog.Logger) *Handler {
+// NewHandler returns a Handler for the pages of knockin. They exist only on the host of
+// config.URL. notify gets a message for each new admission and must not block.
+func NewHandler(config Config, identity Provider, admissions Admissions, notify func(message string), logger *slog.Logger) *Handler {
 	host := strings.ToLower(config.URL.Hostname())
 	h := &Handler{
 		config:     config,
 		returns:    returnPolicy{domain: strings.ToLower(config.Domain), ownHost: host},
 		provider:   identity,
 		admissions: admissions,
+		notify:     notify,
+		sessions:   newSessions(time.Now),
 		logger:     logger,
 		text:       english,
 		mux:        http.NewServeMux(),
@@ -81,6 +90,8 @@ func NewHandler(config Config, identity Provider, admissions Admissions, logger 
 	h.mux.HandleFunc("GET "+host+"/{$}", h.showStart)
 	h.mux.Handle("POST "+host+"/sign-in", sameOrigin.Handler(http.HandlerFunc(h.startSignIn)))
 	h.mux.HandleFunc("GET "+host+"/callback", h.completeSignIn)
+	h.mux.HandleFunc("GET "+host+"/admissions", h.showAdmissions)
+	h.mux.Handle("POST "+host+"/revoke", sameOrigin.Handler(http.HandlerFunc(h.revoke)))
 	h.mux.HandleFunc("GET "+host+"/style.css", serveStyle)
 	return h
 }
@@ -104,7 +115,7 @@ func isForwardAuth(header http.Header) bool {
 func (h *Handler) showStart(w http.ResponseWriter, r *http.Request) {
 	returnURL := h.returns.parse(r.URL.Query().Get("return"))
 	address, problem := h.address(r)
-	content := page{Return: returnURL}
+	content := page{Return: returnURL, Purpose: purposeAdmit, ManageLabel: h.text.manage}
 	if address.IsValid() {
 		content.Address = address.String()
 	}
@@ -127,6 +138,11 @@ func (h *Handler) showStart(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) startSignIn(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, longestForm)
 	returnURL := h.returns.parse(r.PostFormValue("return"))
+	purpose := purpose(r.PostFormValue("purpose"))
+	if !purpose.valid() {
+		h.fail(w, r, http.StatusBadRequest, h.text.expired, returnURL)
+		return
+	}
 	h.extendWriteTimeout(w, r)
 	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
 	defer cancel()
@@ -137,7 +153,7 @@ func (h *Handler) startSignIn(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, http.StatusBadGateway, h.text.unavailable, returnURL)
 		return
 	}
-	setCookie(w, open{attempt: attempt, returnURL: returnURL}.encode(), cookieLifetime)
+	setCookie(w, cookieName, open{attempt: attempt, purpose: purpose, returnURL: returnURL}.encode(), cookieLifetime)
 	redirect(w, target)
 }
 
@@ -151,8 +167,8 @@ func (h *Handler) completeSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	returnURL := h.returns.parse(started.returnURL)
 	if reason := query.Get("error"); reason != "" || query.Get("code") == "" {
-		h.logger.WarnContext(r.Context(), "the provider did not complete a sign-in", "error", shorten(reason),
-			"description", shorten(query.Get("error_description")))
+		h.logger.WarnContext(r.Context(), "the provider did not complete a sign-in", "error", shorten(reason, longestLogText),
+			"description", shorten(query.Get("error_description"), longestLogText))
 		h.fail(w, r, http.StatusForbidden, h.text.denied, returnURL)
 		return
 	}
@@ -165,9 +181,16 @@ func (h *Handler) completeSignIn(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, http.StatusBadGateway, h.text.unavailable, returnURL)
 		return
 	}
+	member.Name = shortenName(member.Name)
+	setCookie(w, sessionCookieName, h.sessions.create(member), sessionLifetime)
+	if started.purpose == purposeManage {
+		redirect(w, "/admissions")
+		return
+	}
 	if !slices.Contains(member.Groups, h.config.Group) {
 		h.logger.WarnContext(ctx, "refused a sign-in: not in KNOCKIN_OIDC_GROUP",
-			"owner", member.Subject, "name", member.Name, "groups", len(member.Groups))
+			"owner", member.Subject, "name", member.Name, "expected", h.config.Group,
+			"groups", shorten(strings.Join(member.Groups, ", "), longestGroupLog))
 		h.fail(w, r, http.StatusForbidden, h.text.notInGroup, returnURL)
 		return
 	}
@@ -190,12 +213,16 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request, member provider.
 	}
 	prefix := household(address)
 	// If the browser closes the connection, the file and the memory must not become different.
-	if err := h.admissions.Admit(context.WithoutCancel(r.Context()), prefix, member.Subject, member.Name); err != nil {
+	given, isNew, err := h.admissions.Admit(context.WithoutCancel(r.Context()), prefix, member.Subject, member.Name)
+	if err != nil {
 		h.logger.ErrorContext(r.Context(), "cannot admit an address", "error", err)
 		h.fail(w, r, http.StatusInternalServerError, h.text.notSaved, returnURL)
 		return
 	}
 	h.logger.InfoContext(r.Context(), "admitted an address", "range", prefix.String(), "owner", member.Subject, "name", member.Name)
+	if isNew {
+		h.notify(h.text.notification(member.Name, prefix.String(), given.Expires.Sub(given.Created)))
+	}
 	redirect(w, orStart(returnURL))
 }
 
@@ -258,6 +285,14 @@ func orStart(returnURL string) string {
 }
 
 // shorten limits text from a request, because anyone can write it.
-func shorten(text string) string {
-	return text[:min(len(text), longestLogText)]
+func shorten(text string, longest int) string {
+	return text[:min(len(text), longest)]
+}
+
+// shortenName keeps the name from making the cookie too long for browsers.
+func shortenName(name string) string {
+	if runes := []rune(name); len(runes) > longestName {
+		return string(runes[:longestName])
+	}
+	return name
 }

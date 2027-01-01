@@ -16,6 +16,7 @@ import (
 	"github.com/knoppiks/knockin/internal/admission"
 	"github.com/knoppiks/knockin/internal/check"
 	"github.com/knoppiks/knockin/internal/config"
+	"github.com/knoppiks/knockin/internal/ntfy"
 	"github.com/knoppiks/knockin/internal/provider"
 	"github.com/knoppiks/knockin/internal/server"
 	"github.com/knoppiks/knockin/internal/signin"
@@ -68,15 +69,25 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger, l
 	for _, warning := range settings.Warnings() {
 		logger.Warn(warning)
 	}
-	handler := newHandler(settings, admissions, logger)
-	if err := serve(ctx, server.New(handler, logger), listener, admissions); err != nil {
+	notify, closeNotifier := newNotifier(settings.Ntfy, logger)
+	handler := newHandler(settings, admissions, notify, logger)
+	if err := serve(ctx, server.New(handler, logger), listener, admissions, closeNotifier); err != nil {
 		return err
 	}
 	logger.Info("knockin stopped")
 	return nil
 }
 
-func newHandler(settings config.Config, admissions *admission.Admissions, logger *slog.Logger) http.Handler {
+// newNotifier returns functions that do nothing if notifications are off.
+func newNotifier(settings *ntfy.Config, logger *slog.Logger) (notify func(string), closeNotifier func(context.Context)) {
+	if settings == nil {
+		return func(string) {}, func(context.Context) {}
+	}
+	notifier := ntfy.New(*settings, logger)
+	return notifier.Send, notifier.Close
+}
+
+func newHandler(settings config.Config, admissions *admission.Admissions, notify func(string), logger *slog.Logger) http.Handler {
 	if settings.SignIn == nil {
 		logger.Info("the sign-in is off: only KNOCKIN_STATIC gives access")
 		return server.NewHandler(check.NewHandler(settings.TrustedProxies, settings.Static, admissions, "", logger), nil)
@@ -87,14 +98,16 @@ func newHandler(settings config.Config, admissions *admission.Admissions, logger
 		Group:          settings.SignIn.Group,
 		TrustedProxies: settings.TrustedProxies,
 		Static:         settings.Static,
-	}, provider.New(settings.SignIn.Provider), admissions, logger)
+	}, provider.New(settings.SignIn.Provider), admissions, notify, logger)
 	checker := check.NewHandler(settings.TrustedProxies, settings.Static, admissions, settings.SignIn.URL.String(), logger)
 	return server.NewHandler(checker, pages)
 }
 
 // serve runs the server and the writer of the admissions. The last renewals are written after
-// the server completed its requests.
-func serve(ctx context.Context, srv *server.Server, listener net.Listener, admissions *admission.Admissions) error {
+// the server completed its requests. Then the open notifications get the rest of the time.
+func serve(ctx context.Context, srv *server.Server, listener net.Listener, admissions *admission.Admissions,
+	closeNotifier func(context.Context),
+) error {
 	writerCtx, stopWriter := context.WithCancel(ctx)
 	defer stopWriter()
 	written := make(chan struct{})
@@ -108,5 +121,7 @@ func serve(ctx context.Context, srv *server.Server, listener net.Listener, admis
 
 	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
 	defer cancel()
-	return errors.Join(serveErr, admissions.Flush(flushCtx))
+	flushErr := admissions.Flush(flushCtx)
+	closeNotifier(flushCtx)
+	return errors.Join(serveErr, flushErr)
 }
